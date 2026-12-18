@@ -1,7 +1,8 @@
 """
 Arundhati Hospital & Medical College (Dundigal, Hyderabad, Telangana)
 Clinician-Assisting OPD Triage Dashboard (Human-in-the-Loop)
-White & Violet Enterprise UI with Animated Hospital Backdrop & Mandatory Section 8 Safety Audit.
+White & Violet Enterprise UI with Static Logo, Animated Hospital Backdrop,
+Mandatory Section 8 Safety Audit, and Printable / Downloadable OPD Priority Token Slip.
 """
 import base64
 from datetime import datetime
@@ -10,6 +11,7 @@ from pathlib import Path
 import joblib
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from config import MODEL_DIR, EMERGENCY_DEPT, RED_FLAG_THRESHOLD
 from vitals import clean_vitals
@@ -24,22 +26,27 @@ st.set_page_config(
 )
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
-LOGO_PATH = ASSETS_DIR / "aims_logo.gif"
-BG_IMAGE_PATH = ASSETS_DIR / "hospital_bg.gif"
 
 
-def _img_to_b64(path: Path) -> str:
-    if path.exists():
-        return base64.b64encode(path.read_bytes()).decode("utf-8")
-    return ""
+def _load_media_uri(candidates: list[str]) -> tuple[str, bool]:
+    """Return (data_uri, is_gif) for the first matching asset in FULL_CODE/assets/."""
+    for name in candidates:
+        p = ASSETS_DIR / name
+        if p.exists():
+            ext = p.suffix.lower().lstrip(".")
+            mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+            b64 = base64.b64encode(p.read_bytes()).decode("utf-8")
+            return f"data:image/{mime};base64,{b64}", (ext == "gif")
+    return "", False
 
 
-logo_b64 = _img_to_b64(LOGO_PATH)
-bg_b64 = _img_to_b64(BG_IMAGE_PATH)
+# Static image for hospital logo; animated GIF or image for hospital backdrop
+logo_uri, _ = _load_media_uri(["aims_logo.png", "aims_logo.jpg", "aims_logo.jpeg"])
+bg_uri, bg_is_gif = _load_media_uri(["hospital_bg.gif", "hospital_bg.png", "hospital_bg.jpg", "hospital_bg.jpeg"])
 
-# Built-in subtle hospital silhouette SVG fallback if no custom hospital_bg.jpg is placed in assets/
-if bg_b64:
-    bg_css = f"url('data:image/jpeg;base64,{bg_b64}')"
+# Built-in subtle hospital silhouette SVG fallback if no custom hospital_bg.* is placed in assets/
+if bg_uri:
+    bg_css = f"url('{bg_uri}')"
 else:
     svg_hospital = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 320'>
       <defs>
@@ -73,6 +80,12 @@ else:
     </svg>"""
     svg_b64 = base64.b64encode(svg_hospital.encode("utf-8")).decode("utf-8")
     bg_css = f"url('data:image/svg+xml;base64,{svg_b64}')"
+
+hero_bg_anim = (
+    "background-size: cover; background-position: center;"
+    if bg_is_gif
+    else "animation: panHospital 22s ease-in-out infinite;"
+)
 
 # Inject White & Violet Enterprise Theme CSS + Animated Hospital Background
 st.markdown(
@@ -115,8 +128,8 @@ st.markdown(
           gap: 12px;
       }}
       .nav-logo {{
-          width: 42px;
-          height: 42px;
+          width: 44px;
+          height: 44px;
           border-radius: 8px;
           object-fit: contain;
           border: 1px solid #EDE9FE;
@@ -177,10 +190,10 @@ st.markdown(
           color: #FFFFFF;
           overflow: hidden;
           background-image:
-              linear-gradient(95deg, rgba(76, 29, 149, 0.94) 0%, rgba(109, 40, 217, 0.85) 52%, rgba(91, 33, 182, 0.55) 100%),
+              linear-gradient(95deg, rgba(76, 29, 149, 0.90) 0%, rgba(109, 40, 217, 0.62) 48%, rgba(76, 29, 149, 0.18) 100%),
               {bg_css};
           background-repeat: no-repeat;
-          animation: panHospital 22s ease-in-out infinite;
+          {hero_bg_anim}
           box-shadow: 0 8px 24px rgba(76, 29, 149, 0.18);
           display: flex;
           align-items: center;
@@ -335,6 +348,80 @@ def load_bundle():
     return joblib.load(MODEL_DIR / "triage_bundle.joblib")
 
 
+def build_token_slip_html(token_data: dict) -> str:
+    """Generate a self-contained, print-ready hospital OPD triage token slip."""
+    rf_text = ", ".join(token_data["red_flags"]) if token_data["red_flags"] else "None"
+    esc_html = (
+        f"<div class='alert'><b>SECTION 8 OVERRIDE:</b> {' | '.join(token_data['reasons'])}</div>"
+        if token_data["reasons"]
+        else ""
+    )
+    logo_tag = (
+        f"<img src='{token_data['logo_src']}' style='width:54px;height:54px;object-fit:contain;'/>"
+        if token_data.get("logo_src")
+        else ""
+    )
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>OPD Token #{token_data['token_id']}</title>
+<style>
+  body {{ font-family: Arial, sans-serif; margin: 0; padding: 14px; background: #F5F3FF; color: #1F2937; }}
+  .slip {{ max-width: 420px; margin: 0 auto; background: #FFFFFF; border: 2px solid #5B21B6; border-radius: 12px; padding: 18px; }}
+  .hdr {{ display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #EDE9FE; padding-bottom: 10px; }}
+  .hdr h2 {{ margin: 0; font-size: 15px; color: #4C1D95; }}
+  .hdr p {{ margin: 2px 0 0; font-size: 11px; color: #6B7280; }}
+  .tok-box {{ background: #5B21B6; color: #FFFFFF; text-align: center; border-radius: 8px; padding: 10px; margin: 12px 0; }}
+  .tok-num {{ font-size: 24px; font-weight: 800; letter-spacing: 1px; }}
+  .tok-lvl {{ font-size: 12.5px; font-weight: 700; color: #FDE047; margin-top: 2px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
+  td {{ padding: 5px 4px; border-bottom: 1px dashed #E5E7EB; vertical-align: top; }}
+  td.lbl {{ font-weight: 700; color: #4C1D95; width: 36%; }}
+  .alert {{ background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; padding: 8px; border-radius: 6px; font-size: 11.5px; margin-top: 10px; }}
+  .ftr {{ margin-top: 12px; font-size: 10.5px; color: #6B7280; text-align: center; border-top: 1px solid #EDE9FE; padding-top: 8px; }}
+  .no-print {{ text-align: center; margin-top: 12px; }}
+  .print-btn {{ background: #5B21B6; color: #FFFFFF; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px; }}
+  .print-btn:hover {{ background: #4C1D95; }}
+  @media print {{
+    body {{ background: #FFFFFF; padding: 0; }}
+    .no-print {{ display: none; }}
+    .slip {{ border: 1px solid #000; box-shadow: none; }}
+  }}
+</style>
+</head>
+<body>
+  <div class="slip">
+    <div class="hdr">
+      {logo_tag}
+      <div>
+        <h2>ARUNDHATI HOSPITAL &amp; MEDICAL COLLEGE</h2>
+        <p>Dundigal, Hyderabad, Telangana • OPD Triage Slip</p>
+      </div>
+    </div>
+    <div class="tok-box">
+      <div class="tok-num">TOKEN #{token_data['token_id']}</div>
+      <div class="tok-lvl">{token_data['level_name']}</div>
+    </div>
+    <table>
+      <tr><td class="lbl">Timestamp</td><td>{token_data['timestamp']}</td></tr>
+      <tr><td class="lbl">Department</td><td><b>{token_data['department']}</b></td></tr>
+      <tr><td class="lbl">Target Wait</td><td>{token_data['target_wait']}</td></tr>
+      <tr><td class="lbl">Patient</td><td>{token_data['age']} yrs / {token_data['sex']} ({token_data['arrival_mode']})</td></tr>
+      <tr><td class="lbl">Vitals</td><td>BP {token_data['bp']} | HR {token_data['hr']} | Temp {token_data['temp']} | SpO2 {token_data['spo2']}</td></tr>
+      <tr><td class="lbl">Complaint</td><td>{token_data['complaint'] or 'Not specified'}</td></tr>
+      <tr><td class="lbl">Red Flags</td><td>{rf_text}</td></tr>
+    </table>
+    {esc_html}
+    <div class="ftr">Clinician-Assisting Triage Slip • Confirmed at Triage Desk 01</div>
+    <div class="no-print">
+      <button class="print-btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
 # Session state for demo counters & quick presets
 if "token_no" not in st.session_state:
     st.session_state.token_no = 342
@@ -342,54 +429,39 @@ if "emg_count" not in st.session_state:
     st.session_state.emg_count = 4
 
 now_ist = datetime.now().strftime("%d %b %Y, %H:%M IST")
-logo_html = f'<img src="data:image/gif;base64,{logo_b64}" class="nav-logo"/>' if logo_b64 else ""
-hero_logo_html = f'<div class="hero-logo-box"><img src="data:image/gif;base64,{logo_b64}"/></div>' if logo_b64 else ""
+logo_html = f'<img src="{logo_uri}" class="nav-logo"/>' if logo_uri else ""
+hero_logo_html = f'<div class="hero-logo-box"><img src="{logo_uri}"/></div>' if logo_uri else ""
 
-# 1. Top Status Bar
-st.markdown(
-    f"""
-    <div class="top-nav">
-      <div class="nav-brand">
-        {logo_html}
-        <div>
-          <div class="nav-title">ARUNDHATI HOSPITAL</div>
-          <div class="nav-sub">OPD Triage Assistant — Desk 01</div>
-        </div>
-      </div>
-      <div class="nav-pills">
-        <span class="kpi-pill">Today's Walk-ins: 824</span>
-        <span class="kpi-pill">Waiting: 38</span>
-        <span class="kpi-pill emg">Emergencies: {st.session_state.emg_count}</span>
-        <span class="kpi-pill">Doctors Active: 2</span>
-      </div>
-      <div style="display:flex; align-items:center; gap:10px;">
-        <span class="nav-sub"><b>{now_ist}</b></span>
-        <span class="offline-badge">Secured Offline Local Network</span>
-      </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
+# 1. Top Status Bar (single-line HTML prevents Markdown code-block bug)
+top_nav_html = (
+    f'<div class="top-nav">'
+    f'<div class="nav-brand">{logo_html}'
+    f'<div><div class="nav-title">ARUNDHATI HOSPITAL</div>'
+    f'<div class="nav-sub">OPD Triage Assistant — Desk 01</div></div></div>'
+    f'<div class="nav-pills">'
+    f'<span class="kpi-pill">Today\'s Walk-ins: 824</span>'
+    f'<span class="kpi-pill">Waiting: 38</span>'
+    f'<span class="kpi-pill emg">Emergencies: {st.session_state.emg_count}</span>'
+    f'<span class="kpi-pill">Doctors Active: 2</span></div>'
+    f'<div style="display:flex; align-items:center; gap:10px;">'
+    f'<span class="nav-sub"><b>{now_ist}</b></span>'
+    f'<span class="offline-badge">Secured Offline Local Network</span></div>'
+    f'</div>'
 )
+st.markdown(top_nav_html, unsafe_allow_html=True)
 
 # 2. Animated Hospital Hero Banner
-st.markdown(
-    f"""
-    <div class="hero-banner">
-      <div class="hero-left">
-        {hero_logo_html}
-        <div>
-          <div class="hero-h1">ARUNDHATI HOSPITAL &amp; MEDICAL COLLEGE</div>
-          <div class="hero-loc">Dundigal, Hyderabad, Telangana • Government OPD Triage Wing</div>
-        </div>
-      </div>
-      <div class="hero-right">
-        <div class="hero-tag">Government OPD Triage Assistant</div>
-        <div class="hero-disclaimer">Clinician-Assisting (Human-in-the-Loop) • Synthetic Hackathon Data Only</div>
-      </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
+hero_html = (
+    f'<div class="hero-banner">'
+    f'<div class="hero-left">{hero_logo_html}'
+    f'<div><div class="hero-h1">ARUNDHATI HOSPITAL &amp; MEDICAL COLLEGE</div>'
+    f'<div class="hero-loc">Dundigal, Hyderabad, Telangana • Government OPD Triage Wing</div></div></div>'
+    f'<div class="hero-right">'
+    f'<div class="hero-tag">Government OPD Triage Assistant</div>'
+    f'<div class="hero-disclaimer">Clinician-Assisting (Human-in-the-Loop) • Synthetic Hackathon Data Only</div></div>'
+    f'</div>'
 )
+st.markdown(hero_html, unsafe_allow_html=True)
 
 try:
     bundle = load_bundle()
@@ -397,18 +469,6 @@ except FileNotFoundError:
     st.error("Model bundle not found (`models/triage_bundle.joblib`). Run `python FULL_CODE/train.py` first.")
     st.stop()
 
-# Quick 1-click demo presets for live jury presentation
-pcol1, pcol2, pcol3, pcol4 = st.columns([1.2, 1, 1, 1])
-pcol1.markdown("**Quick Demo Cases (for Jury):**")
-if pcol2.button("Critical Hypoxia (Sec 8)", use_container_width=True):
-    st.session_state.preset = {"age": 58, "sex": "M", "sbp": 124, "dbp": 80, "hr": 102, "temp": 38.2, "spo2": 84,
-                               "cc": "thoda sa saans phool rahi hai, gas jaisa lag raha hai", "kc": "sugar; BP", "med": "metformin 500"}
-if pcol3.button("Cardiac Chest Pain", use_container_width=True):
-    st.session_state.preset = {"age": 64, "sex": "M", "sbp": 148, "dbp": 92, "hr": 112, "temp": 37.0, "spo2": 95,
-                               "cc": "subah se chhati mein bhari dard aur pasina aa raha hai, ghabrahat", "kc": "DM; HTN", "med": "amlodipine 5"}
-if pcol4.button("Unassessable (ABSTAIN)", use_container_width=True):
-    st.session_state.preset = {"age": 35, "sex": "F", "sbp": 0, "dbp": 0, "hr": 0, "temp": 0.0, "spo2": 0,
-                               "cc": "doctor ko dikhana hai", "kc": "", "med": ""}
 
 preset = st.session_state.get("preset", {
     "age": 45, "sex": "F", "sbp": 128, "dbp": 82, "hr": 94, "temp": 38.4, "spo2": 91,
@@ -517,30 +577,20 @@ with col_right:
         }
 
         # Primary Violet Recommendation Card
-        st.markdown(
-            f"""
-            <div class="rec-card">
-              <div class="rec-grid">
-                <div>
-                  <div class="rec-label">Primary Recommendation</div>
-                  <div class="lvl-badge lvl-{lvl}">{name_map[lvl]}</div>
-                  <div class="rec-sub">Target: {target_map[lvl]}</div>
-                </div>
-                <div>
-                  <div class="rec-label">Department Routing</div>
-                  <div class="rec-val">{dept}</div>
-                  <div class="rec-sub">Primary OPD routing</div>
-                </div>
-                <div>
-                  <div class="rec-label">Confidence</div>
-                  <div class="rec-val">{conf:.1%}</div>
-                  <div class="rec-sub">20× safety-optimized</div>
-                </div>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
+        rec_card_html = (
+            f'<div class="rec-card"><div class="rec-grid">'
+            f'<div><div class="rec-label">Primary Recommendation</div>'
+            f'<div class="lvl-badge lvl-{lvl}">{name_map[lvl]}</div>'
+            f'<div class="rec-sub">Target: {target_map[lvl]}</div></div>'
+            f'<div><div class="rec-label">Department Routing</div>'
+            f'<div class="rec-val">{dept}</div>'
+            f'<div class="rec-sub">Primary OPD routing</div></div>'
+            f'<div><div class="rec-label">Confidence</div>'
+            f'<div class="rec-val">{conf:.1%}</div>'
+            f'<div class="rec-sub">20× safety-optimized</div></div>'
+            f'</div></div>'
         )
+        st.markdown(rec_card_html, unsafe_allow_html=True)
 
         # Mandatory Section 8 Escalation Banner
         st.markdown("**Safety Warning / Critical Vital Escalation (Mandatory Section 8 Rules)**")
@@ -568,9 +618,45 @@ with col_right:
         # Human-in-the-Loop Nurse Confirmation Actions
         a1, a2 = st.columns(2)
         if a1.button(f"CONFIRM & PRINT TOKEN #{st.session_state.token_no}", type="primary", use_container_width=True):
+            issued_num = st.session_state.token_no
+            token_id = f"T-{lvl}-{issued_num}"
+            st.session_state.last_token = {
+                "token_id": token_id,
+                "level_name": name_map[lvl],
+                "department": dept,
+                "target_wait": target_map[lvl],
+                "timestamp": datetime.now().strftime("%d %b %Y, %H:%M:%S IST"),
+                "age": age_years,
+                "sex": sex,
+                "arrival_mode": arrival_mode,
+                "bp": f"{sbp}/{dbp}" if sbp > 0 and dbp > 0 else "N/A",
+                "hr": f"{hr} bpm" if hr > 0 else "N/A",
+                "temp": f"{temp:.1f}" if temp > 0 else "N/A",
+                "spo2": f"{spo2}%" if spo2 > 0 else "N/A",
+                "complaint": chief_complaint.strip(),
+                "red_flags": sorted(set(detected_rfs)),
+                "reasons": reasons if forced_lvl is not None else [],
+                "logo_src": logo_uri,
+            }
             st.session_state.token_no += 1
             if lvl in ("1", "2"):
                 st.session_state.emg_count += 1
-            st.toast(f"Token #{st.session_state.token_no - 1} confirmed and routed to {dept}!", icon="✅")
+            st.toast(f"Token #{token_id} confirmed and ready to print/download!", icon="✅")
+
         if a2.button("ABSTAIN — Send to Senior Nurse", use_container_width=True):
             st.warning("Patient flagged for immediate manual Senior Nurse review (Human-in-the-Loop).")
+
+        # Printable & Downloadable Token Slip Panel
+        if "last_token" in st.session_state:
+            tok = st.session_state.last_token
+            slip_html = build_token_slip_html(tok)
+            st.divider()
+            st.markdown(f"**Generated Token Slip: `{tok['token_id']}`**")
+            st.download_button(
+                label=f"⬇️ Download Token #{tok['token_id']} (.html)",
+                data=slip_html.encode("utf-8"),
+                file_name=f"Arundhati_OPD_Token_{tok['token_id']}.html",
+                mime="text/html",
+                use_container_width=True,
+            )
+            components.html(slip_html, height=480, scrolling=True)
